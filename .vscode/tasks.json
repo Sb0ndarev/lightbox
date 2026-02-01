@@ -1,0 +1,182 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Clean", 
+      "type": "shell",
+       "command": "rm -rf ${workspaceFolder}/build",
+      "windows": {
+        "command": "${config:idf.pythonBinPathWin} ${config:idf.espIdfPathWin}\\tools\\idf.py fullclean",
+        "options": {
+          "env": {
+            "PATH": "${env:PATH};${config:idf.customExtraPaths}"
+          }
+        }
+      },
+      "options": {
+        "env": {
+          "PATH": "${env:PATH}:${config:idf.customExtraPaths}"
+        }
+      }
+    },    
+    {
+      "label": "Build Debug",
+      "type": "shell",
+      "command": "python3 pre-inc-ver.py && /usr/bin/time ${config:idf.pythonBinPath} ${config:idf.espIdfPath}/tools/idf.py build -DCMAKE_BUILD_TYPE=Debug -DSDKCONFIG=sdkconfig && python3 postbuild.py",
+      "windows": {
+        "command": "python pre-inc-ver.py && ${config:idf.pythonBinPathWin} ${config:idf.espIdfPathWin}\\tools\\idf.py build -DCMAKE_BUILD_TYPE=Debug -DSDKCONFIG=sdkconfig.debug && python postbuild.py",
+        "options": {
+          "env": {
+            "PATH": "${env:PATH};${config:idf.customExtraPaths}"
+          }
+        }
+      },
+      "options": {
+        "env": {
+          "PATH": "${env:PATH}:${config:idf.customExtraPaths}"
+        }
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "Build",
+      "type": "shell",
+      "command": "${config:idf.pythonBinPath} ${config:idf.espIdfPath}/tools/idf.py build -DCMAKE_BUILD_TYPE=Debug -DSDKCONFIG=sdkconfig",
+      "windows": {
+        "command": "python pre-inc-ver.py && ${config:idf.pythonBinPathWin} ${config:idf.espIdfPathWin}\\tools\\idf.py build -DCMAKE_BUILD_TYPE=Debug -DSDKCONFIG=sdkconfig.debug",
+        "options": {
+          "env": {
+            "PATH": "${env:PATH};${config:idf.customExtraPaths}"
+          }
+        }
+      },
+      "options": {
+        "env": {
+          "PATH": "${env:PATH}:${config:idf.customExtraPaths}"
+        }
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    },    
+    {
+      "label": "App-Flash",
+      "type": "shell",
+      "command": "${config:idf.pythonBinPath} ${config:idf.espIdfPath}/tools/idf.py -p ${config:idf.port} -b ${config:idf.flashBaudRate} app-flash",
+      "windows": {
+        "command": "${config:idf.pythonBinPathWin} ${config:idf.espIdfPathWin}\\tools\\idf.py app-flash -p ${config:idf.portWin} -b ${config:idf.flashBaudRate}",
+        "options": {
+          "env": {
+            "PATH": "${env:PATH};${config:idf.customExtraPaths}"
+          }
+        }
+      },
+      "options": {
+        "env": {
+          "PATH": "${env:PATH}:${config:idf.customExtraPaths}"
+        }
+      },
+    },
+    {
+      "label": "Flash",
+      "type": "shell",
+      "command": "${config:idf.pythonBinPath} ${config:idf.espIdfPath}/tools/idf.py -p ${config:idf.port} -b ${config:idf.flashBaudRate} flash",
+      "windows": {
+        "command": "${config:idf.pythonBinPathWin} ${config:idf.espIdfPathWin}\\tools\\idf.py app-flash -p ${config:idf.portWin} -b ${config:idf.flashBaudRate}",
+        "options": {
+          "env": {
+            "PATH": "${env:PATH};${config:idf.customExtraPaths}"
+          }
+        }
+      },
+      "options": {
+        "env": {
+          "PATH": "${env:PATH}:${config:idf.customExtraPaths}"
+        }
+      },
+    },
+    {
+      "label": "Disassembly",
+      "type": "shell",
+      "command": "riscv32-esp-elf-objdump -d build/rfid-reader.elf > build/disassembly.txt ",
+      "windows": {
+        "command": "riscv32-esp-elf-objdump -d build/rfid-reader.elf > disassembly.txt ",
+        "options": {
+          "env": {
+            "PATH": "${env:PATH};${config:idf.customExtraPaths}"
+          }
+        }
+      },
+      "options": {
+        "env": {
+          "PATH": "${env:PATH}:${config:idf.customExtraPaths}"
+        }
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "cppcheck",
+      "type": "shell",
+      "command": "cppcheck --check-level=exhaustive ./",
+      "windows": {
+        "command": "",
+
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "Build Release Encrypted",
+      "type": "shell",
+      "command": "python3 configure.py && /usr/bin/time ${config:idf.pythonBinPath} ${config:idf.espIdfPath}/tools/idf.py build -DCMAKE_BUILD_TYPE=Release -DSDKCONFIG=sdkconfig.release && python3 postbuild.py && python3 gen_bundle.py",
+      "windows": {
+        "command": "python pre-inc-ver.py && ${config:idf.pythonBinPathWin} ${config:idf.espIdfPathWin}\\tools\\idf.py build -DCMAKE_BUILD_TYPE=Release -DSDKCONFIG=sdkconfig.release && python postbuild.py && python3 gen_bundle.py",
+        "options": {
+          "env": {
+            "PATH": "${env:PATH};${config:idf.customExtraPaths}"
+          }
+        }
+      },
+      "options": {
+        "env": {
+          "PATH": "${env:PATH}:${config:idf.customExtraPaths}"
+        }
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "Monitor",
+      "type": "shell",
+      "command": "${config:idf.pythonBinPath} ${config:idf.espIdfPath}/tools/idf.py -p ${config:idf.port} monitor",
+      "windows": {
+        "command": "${config:idf.pythonBinPathWin} ${config:idf.espIdfPathWin}\\tools\\idf.py -p ${config:idf.port} monitor",
+        "options": {
+          "env": {
+            "PATH": "${env:PATH};${config:idf.customExtraPaths}"
+          }
+        }
+      },
+      "options": {
+        "env": {
+          "PATH": "${env:PATH}:${config:idf.customExtraPaths}"
+        }
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+
+{
+  "project_name": "dfwcreator",
+  "directory": "dfw-creator-sw",
+  "git_repository": "git@192.168.1.168:rd/dfw-creator-sw.git",
+  "revision": "v0.4.3",
+  "configure_cmd": "make all"
+}

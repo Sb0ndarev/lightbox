@@ -1,0 +1,27 @@
+menu "Board specific VIN measurement"
+
+    # config VIN_MEASURE
+    #     bool "Enable VIN measurement component"
+    #     default y
+    #     help
+    #     Enable the VIN measurement component which provides initialization
+    #     and a helper to read the input supply voltage.
+
+    config VIN_ADC_CHANNEL
+        int "ADC channel for VIN measurement"
+        default 1
+        range 0 7
+
+    config VIN_GPIO_PIN
+        int "GPIO pin for VIN measurement"
+        default 1
+
+    config VIN_RESISTOR_HIGH
+        int "High-side resistor value in Ohms"
+        default 100000
+
+    config VIN_RESISTOR_LOW
+        int "Low-side resistor value in Ohms"
+        default 10000
+
+endmenu
