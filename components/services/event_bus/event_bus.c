@@ -198,24 +198,13 @@ static void event_dispatcher_task(void *arg)
 
 esp_err_t event_bus_init(void)
 {
-    event_bus_config_t config = EVENT_BUS_CONFIG_DEFAULT();
-    return event_bus_init_with_config(&config);
-}
-
-esp_err_t event_bus_init_with_config(const event_bus_config_t *config)
-{
     if (s_bus.initialized) {
         ESP_LOGW(TAG, "Already initialized");
         return ESP_OK;
     }
     
-    if (config == NULL) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    
     // Сброс состояния
     memset(&s_bus, 0, sizeof(s_bus));
-    //s_bus.logging_enabled = config->enable_logging;
     
     // Создание статической очереди событий
     s_bus.event_queue = xQueueCreateStatic(

@@ -42,38 +42,10 @@ extern "C" {
 typedef void (*event_handler_fn)(const app_event_t *event, void *ctx);
 
 /**
- * @brief Конфигурация шины событий
- * @note Все поля зарезервированы для будущего использования
- */
-typedef struct {
-    size_t reserved1;           ///< Зарезервировано
-    size_t reserved2;           ///< Зарезервировано
-    size_t reserved3;           ///< Зарезервировано
-    UBaseType_t reserved4;      ///< Зарезервировано
-} event_bus_config_t;
-
-/**
- * @brief Конфигурация по умолчанию
- */
-#define EVENT_BUS_CONFIG_DEFAULT() { \
-    .reserved1 = 0,                  \
-    .reserved2 = 0,                  \
-    .reserved3 = 0,                  \
-    .reserved4 = 0,                  \
-}
-
-/**
  * @brief Инициализация шины событий с конфигурацией по умолчанию
  * @return ESP_OK при успехе
  */
 esp_err_t event_bus_init(void);
-
-/**
- * @brief Инициализация шины событий с пользовательской конфигурацией
- * @param config Указатель на конфигурацию
- * @return ESP_OK при успехе
- */
-esp_err_t event_bus_init_with_config(const event_bus_config_t *config);
 
 /**
  * @brief Подписка на определённый тип события
