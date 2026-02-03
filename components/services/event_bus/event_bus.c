@@ -175,13 +175,13 @@ static void event_dispatcher_task(void *arg)
         if (xQueueReceive(s_bus.event_queue, &event, portMAX_DELAY) == pdTRUE) {
             
             // Захват мьютекса для безопасного доступа к подписчикам
-            if (xSemaphoreTake(s_bus.subscribers_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+            if (xSemaphoreTake(s_bus.subscribers_mutex, pdMS_TO_TICKS(250)) == pdTRUE) {
                 
                 dispatch_event(&event);
                 
                 xSemaphoreGive(s_bus.subscribers_mutex);
             } else {
-                ESP_LOGW(TAG, "Failed to acquire mutex for event dispatch");
+                ESP_LOGE(TAG, "Failed to acquire mutex for event dispatch");
             }
             
             // Обновление watermark
