@@ -16,11 +16,8 @@ static const char *TAG = "EVENT_BUS";
 
 // ============ Конфигурация статических размеров ============
 
-/** Максимальное количество подписчиков на один тип события */
-#define EVENT_BUS_MAX_SUBSCRIBERS_PER_TYPE  4
-
-/** Максимальное количество wildcard подписчиков */
-#define EVENT_BUS_MAX_WILDCARD_SUBSCRIBERS  1
+/** Максимальное количество подписчиков в глобальном пуле */
+#define EVENT_BUS_MAX_SUBSCRIPTIONS         16
 
 /** Размер очереди событий */
 #define EVENT_BUS_QUEUE_SIZE                8
@@ -34,29 +31,21 @@ static const char *TAG = "EVENT_BUS";
 // ============ Внутренние структуры ============
 
 /**
- * @brief Запись подписчика
+ * @brief Запись подписчика в глобальном пуле
+ */
+typedef struct {
+    event_type_t type;          ///< Тип события
+    event_handler_fn handler;   ///< Обработчик
+    void *ctx;                  ///< Контекст пользователя
+} subscription_t;
+
+/**
+ * @brief Один wildcard подписчик (получает все события)
  */
 typedef struct {
     event_handler_fn handler;
     void *ctx;
-    bool active;
-} subscriber_t;
-
-/**
- * @brief Список подписчиков на один тип события (статический)
- */
-typedef struct {
-    subscriber_t subscribers[EVENT_BUS_MAX_SUBSCRIBERS_PER_TYPE];
-    size_t count;
-} subscriber_list_t;
-
-/**
- * @brief Список wildcard подписчиков (статический)
- */
-typedef struct {
-    subscriber_t subscribers[EVENT_BUS_MAX_WILDCARD_SUBSCRIBERS];
-    size_t count;
-} wildcard_list_t;
+} wildcard_subscriber_t;
 
 /**
  * @brief Состояние шины событий
@@ -69,11 +58,12 @@ typedef struct {
     uint8_t queue_buffer[EVENT_BUS_QUEUE_SIZE * sizeof(app_event_t)];
     QueueHandle_t event_queue;
     
-    // Подписчики по типам событий
-    subscriber_list_t type_subscribers[EVT_TYPE_MAX];
+    // Глобальный пул подписчиков
+    subscription_t subscriptions[EVENT_BUS_MAX_SUBSCRIPTIONS];
+    size_t subscription_count;
     
-    // Wildcard подписчики (получают все события)
-    wildcard_list_t wildcard_subscribers;
+    // Wildcard подписчик (один)
+    wildcard_subscriber_t wildcard;
     
     // Мьютекс для защиты списков подписчиков (статический)
     StaticSemaphore_t mutex_storage;
@@ -88,155 +78,86 @@ typedef struct {
     uint32_t events_posted;
     uint32_t events_dropped;
     size_t queue_high_watermark;
-    
-    // Логирование
-    //bool logging_enabled;
 } event_bus_state_t;
 
 static event_bus_state_t s_bus = {0};
 
-// ============ Строковые представления ============
-
-static const char* const s_event_type_names[] = {
-    [EVT_TAG_DETECTED]        = "TAG_DETECTED",
-    [EVT_TAG_LOST]            = "TAG_LOST",
-    [EVT_SENSOR_VOLTAGE]      = "SENSOR_VOLTAGE",
-    [EVT_SENSOR_TEMPERATURE]  = "SENSOR_TEMPERATURE",
-    [EVT_SENSOR_GENERIC]      = "SENSOR_GENERIC",
-    [EVT_INPUT_BUTTON_PRESS]  = "BUTTON_PRESS",
-    [EVT_INPUT_BUTTON_RELEASE]= "BUTTON_RELEASE",
-    [EVT_INPUT_BUTTON_LONG]   = "BUTTON_LONG",
-    [EVT_SYSTEM_ERROR]        = "SYSTEM_ERROR",
-    [EVT_SYSTEM_WARNING]      = "SYSTEM_WARNING",
-    [EVT_SYSTEM_RESTART_REQ]  = "RESTART_REQ",
-    [EVT_OTA_UPDATE_REQ]      = "OTA_UPDATE_REQ",
-    [EVT_COMM_RS485_RX]       = "RS485_RX",
-    [EVT_COMM_RS485_TX]       = "RS485_TX",
-};
-
-static const char* const s_module_names[] = {
-    [MODULE_CORE]         = "CORE",
-    [MODULE_MIFARE]       = "MIFARE",
-    [MODULE_BLE]          = "BLE",
-    [MODULE_EMMARINE]     = "EMMARINE",
-    [MODULE_WIFI]         = "WIFI",
-    [MODULE_WEBSERVER]    = "WEBSERVER",
-    [MODULE_RS485]        = "RS485",
-    [MODULE_LEDSTRIP]     = "LEDSTRIP",
-    [MODULE_BUZZER]       = "BUZZER",
-    [MODULE_IO]           = "IO",
-    [MODULE_VIN]          = "VIN",
-    [MODULE_ONEWIRE]      = "ONEWIRE",
-    [MODULE_SETTINGS]     = "SETTINGS",
-    [MODULE_EVENT_BUS]    = "EVENT_BUS",
-    [MODULE_CONSOLE]      = "CONSOLE",
-    [MODULE_FACTORY]      = "FACTORY",
-};
-
 // ============ Вспомогательные функции ============
 
-// static uint32_t get_timestamp_ms(void)
-// {
-//     return (uint32_t)(esp_timer_get_time() / 1000ULL);
-// }
-
-static void subscriber_list_reset(subscriber_list_t *list)
+/**
+ * @brief Добавить подписку в пул
+ */
+static esp_err_t pool_add(event_type_t type, event_handler_fn handler, void *ctx)
 {
-    memset(list->subscribers, 0, sizeof(list->subscribers));
-    list->count = 0;
-}
-
-static esp_err_t subscriber_list_add(subscriber_list_t *list, event_handler_fn handler, void *ctx)
-{
-    // Поиск свободного слота или существующей записи
-    for (size_t i = 0; i < EVENT_BUS_MAX_SUBSCRIBERS_PER_TYPE; i++) {
-        // Проверка на дубликат
-        if (list->subscribers[i].active && 
-            list->subscribers[i].handler == handler && 
-            list->subscribers[i].ctx == ctx) {
+    // Проверка на дубликат
+    for (size_t i = 0; i < s_bus.subscription_count; i++) {
+        if (s_bus.subscriptions[i].type == type &&
+            s_bus.subscriptions[i].handler == handler &&
+            s_bus.subscriptions[i].ctx == ctx) {
             return ESP_OK; // Уже подписан
         }
-        
-        if (!list->subscribers[i].active) {
-            list->subscribers[i].handler = handler;
-            list->subscribers[i].ctx = ctx;
-            list->subscribers[i].active = true;
-            list->count++;
-            return ESP_OK;
-        }
     }
-    return ESP_ERR_NO_MEM;
-}
-
-static esp_err_t subscriber_list_remove(subscriber_list_t *list, event_handler_fn handler)
-{
-    for (size_t i = 0; i < EVENT_BUS_MAX_SUBSCRIBERS_PER_TYPE; i++) {
-        if (list->subscribers[i].active && list->subscribers[i].handler == handler) {
-            list->subscribers[i].active = false;
-            list->subscribers[i].handler = NULL;
-            list->subscribers[i].ctx = NULL;
-            list->count--;
-            return ESP_OK;
-        }
+    
+    // Добавление новой подписки
+    if (s_bus.subscription_count >= EVENT_BUS_MAX_SUBSCRIPTIONS) {
+        return ESP_ERR_NO_MEM;
     }
-    return ESP_ERR_NOT_FOUND;
+    
+    s_bus.subscriptions[s_bus.subscription_count].type = type;
+    s_bus.subscriptions[s_bus.subscription_count].handler = handler;
+    s_bus.subscriptions[s_bus.subscription_count].ctx = ctx;
+    s_bus.subscription_count++;
+    
+    return ESP_OK;
 }
 
-static void dispatch_to_subscribers(const subscriber_list_t *list, const app_event_t *event)
+/**
+ * @brief Удалить подписку из пула
+ */
+static esp_err_t pool_remove(event_type_t type, event_handler_fn handler)
 {
-    for (size_t i = 0; i < EVENT_BUS_MAX_SUBSCRIBERS_PER_TYPE; i++) {
-        if (list->subscribers[i].active && list->subscribers[i].handler != NULL) {
-            list->subscribers[i].handler(event, list->subscribers[i].ctx);
-        }
-    }
-}
-
-static void wildcard_list_reset(wildcard_list_t *list)
-{
-    memset(list->subscribers, 0, sizeof(list->subscribers));
-    list->count = 0;
-}
-
-static esp_err_t wildcard_list_add(wildcard_list_t *list, event_handler_fn handler, void *ctx)
-{
-    for (size_t i = 0; i < EVENT_BUS_MAX_WILDCARD_SUBSCRIBERS; i++) {
-        // Проверка на дубликат
-        if (list->subscribers[i].active && 
-            list->subscribers[i].handler == handler && 
-            list->subscribers[i].ctx == ctx) {
-            return ESP_OK;
-        }
-        
-        if (!list->subscribers[i].active) {
-            list->subscribers[i].handler = handler;
-            list->subscribers[i].ctx = ctx;
-            list->subscribers[i].active = true;
-            list->count++;
-            return ESP_OK;
-        }
-    }
-    return ESP_ERR_NO_MEM;
-}
-
-static esp_err_t wildcard_list_remove(wildcard_list_t *list, event_handler_fn handler)
-{
-    for (size_t i = 0; i < EVENT_BUS_MAX_WILDCARD_SUBSCRIBERS; i++) {
-        if (list->subscribers[i].active && list->subscribers[i].handler == handler) {
-            list->subscribers[i].active = false;
-            list->subscribers[i].handler = NULL;
-            list->subscribers[i].ctx = NULL;
-            list->count--;
+    for (size_t i = 0; i < s_bus.subscription_count; i++) {
+        if (s_bus.subscriptions[i].type == type &&
+            s_bus.subscriptions[i].handler == handler) {
+            // Сдвигаем последний элемент на место удаляемого
+            s_bus.subscription_count--;
+            if (i < s_bus.subscription_count) {
+                s_bus.subscriptions[i] = s_bus.subscriptions[s_bus.subscription_count];
+            }
             return ESP_OK;
         }
     }
     return ESP_ERR_NOT_FOUND;
 }
 
-static void dispatch_to_wildcard(const wildcard_list_t *list, const app_event_t *event)
+/**
+ * @brief Подсчёт подписчиков на тип события
+ */
+static size_t pool_count_for_type(event_type_t type)
 {
-    for (size_t i = 0; i < EVENT_BUS_MAX_WILDCARD_SUBSCRIBERS; i++) {
-        if (list->subscribers[i].active && list->subscribers[i].handler != NULL) {
-            list->subscribers[i].handler(event, list->subscribers[i].ctx);
+    size_t count = 0;
+    for (size_t i = 0; i < s_bus.subscription_count; i++) {
+        if (s_bus.subscriptions[i].type == type) {
+            count++;
+        }
+    }
+    return count;
+}
+
+/**
+ * @brief Отправка события всем подписчикам указанного типа
+ */
+static void dispatch_event(const app_event_t *event)
+{
+    // Wildcard подписчик
+    if (s_bus.wildcard.handler != NULL) {
+        s_bus.wildcard.handler(event, s_bus.wildcard.ctx);
+    }
+    
+    // Подписчики конкретного типа
+    for (size_t i = 0; i < s_bus.subscription_count; i++) {
+        if (s_bus.subscriptions[i].type == event->type) {
+            s_bus.subscriptions[i].handler(event, s_bus.subscriptions[i].ctx);
         }
     }
 }
@@ -253,28 +174,14 @@ static void event_dispatcher_task(void *arg)
     for (;;) {
         if (xQueueReceive(s_bus.event_queue, &event, portMAX_DELAY) == pdTRUE) {
             
-            // Логирование
-            // if (s_bus.logging_enabled) {
-            //     ESP_LOGI(TAG, "Event: %s (0x%02X) @ %lu ms",
-            //              event_bus_type_to_str(event.type),
-            //              event.type,
-            //              (unsigned long)event.timestamp);
-            // }
-            
-            // Захват мьютекса для безопасного доступа к спискам
-            if (xSemaphoreTake(s_bus.subscribers_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+            // Захват мьютекса для безопасного доступа к подписчикам
+            if (xSemaphoreTake(s_bus.subscribers_mutex, pdMS_TO_TICKS(250)) == pdTRUE) {
                 
-                // Отправка wildcard подписчикам
-                dispatch_to_wildcard(&s_bus.wildcard_subscribers, &event);
-                
-                // Отправка подписчикам конкретного типа
-                if (event.type < EVT_TYPE_MAX) {
-                    dispatch_to_subscribers(&s_bus.type_subscribers[event.type], &event);
-                }
+                dispatch_event(&event);
                 
                 xSemaphoreGive(s_bus.subscribers_mutex);
             } else {
-                ESP_LOGW(TAG, "Failed to acquire mutex for event dispatch");
+                ESP_LOGE(TAG, "Failed to acquire mutex for event dispatch");
             }
             
             // Обновление watermark
@@ -291,24 +198,13 @@ static void event_dispatcher_task(void *arg)
 
 esp_err_t event_bus_init(void)
 {
-    event_bus_config_t config = EVENT_BUS_CONFIG_DEFAULT();
-    return event_bus_init_with_config(&config);
-}
-
-esp_err_t event_bus_init_with_config(const event_bus_config_t *config)
-{
     if (s_bus.initialized) {
         ESP_LOGW(TAG, "Already initialized");
         return ESP_OK;
     }
     
-    if (config == NULL) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    
     // Сброс состояния
     memset(&s_bus, 0, sizeof(s_bus));
-    //s_bus.logging_enabled = config->enable_logging;
     
     // Создание статической очереди событий
     s_bus.event_queue = xQueueCreateStatic(
@@ -329,11 +225,7 @@ esp_err_t event_bus_init_with_config(const event_bus_config_t *config)
         return ESP_ERR_NO_MEM;
     }
     
-    // Инициализация списков подписчиков
-    for (int i = 0; i < EVT_TYPE_MAX; i++) {
-        subscriber_list_reset(&s_bus.type_subscribers[i]);
-    }
-    wildcard_list_reset(&s_bus.wildcard_subscribers);
+    // Пул подписчиков и wildcard уже обнулены через memset
     
     // Создание статической задачи диспетчера
     s_bus.dispatcher_task = xTaskCreateStatic(
@@ -358,35 +250,6 @@ esp_err_t event_bus_init_with_config(const event_bus_config_t *config)
     return ESP_OK;
 }
 
-esp_err_t event_bus_deinit(void)
-{
-    if (!s_bus.initialized) {
-        return ESP_OK;
-    }
-    
-    // Остановка задачи
-    if (s_bus.dispatcher_task != NULL) {
-        vTaskDelete(s_bus.dispatcher_task);
-        s_bus.dispatcher_task = NULL;
-    }
-    
-    // Статические ресурсы не нужно освобождать,
-    // просто сбрасываем состояние
-    s_bus.event_queue = NULL;
-    s_bus.subscribers_mutex = NULL;
-    
-    // Сброс списков подписчиков
-    for (int i = 0; i < EVT_TYPE_MAX; i++) {
-        subscriber_list_reset(&s_bus.type_subscribers[i]);
-    }
-    wildcard_list_reset(&s_bus.wildcard_subscribers);
-    
-    s_bus.initialized = false;
-    ESP_LOGI(TAG, "Deinitialized");
-    
-    return ESP_OK;
-}
-
 esp_err_t event_bus_subscribe(event_type_t type, event_handler_fn handler, void *ctx)
 {
     if (!s_bus.initialized) {
@@ -402,7 +265,7 @@ esp_err_t event_bus_subscribe(event_type_t type, event_handler_fn handler, void 
     esp_err_t result = ESP_FAIL;
     
     if (xSemaphoreTake(s_bus.subscribers_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-        result = subscriber_list_add(&s_bus.type_subscribers[type], handler, ctx);
+        result = pool_add(type, handler, ctx);
         xSemaphoreGive(s_bus.subscribers_mutex);
     } else {
         return ESP_ERR_TIMEOUT;
@@ -436,29 +299,22 @@ esp_err_t event_bus_subscribe_multiple(const event_type_t *types, size_t count,
     return ESP_OK;
 }
 
-esp_err_t event_bus_subscribe_all(event_handler_fn handler, void *ctx)
+esp_err_t event_bus_set_wildcard(event_handler_fn handler, void *ctx)
 {
     if (!s_bus.initialized) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (handler == NULL) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    
-    esp_err_t result = ESP_FAIL;
     
     if (xSemaphoreTake(s_bus.subscribers_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-        result = wildcard_list_add(&s_bus.wildcard_subscribers, handler, ctx);
+        s_bus.wildcard.handler = handler;
+        s_bus.wildcard.ctx = ctx;
         xSemaphoreGive(s_bus.subscribers_mutex);
     } else {
         return ESP_ERR_TIMEOUT;
     }
     
-    if (result == ESP_OK) {
-        ESP_LOGD(TAG, "Subscribed to ALL events");
-    }
-    
-    return result;
+    ESP_LOGD(TAG, "Wildcard subscriber %s", handler ? "set" : "cleared");
+    return ESP_OK;
 }
 
 esp_err_t event_bus_unsubscribe(event_type_t type, event_handler_fn handler)
@@ -473,34 +329,13 @@ esp_err_t event_bus_unsubscribe(event_type_t type, event_handler_fn handler)
     esp_err_t result = ESP_FAIL;
     
     if (xSemaphoreTake(s_bus.subscribers_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-        result = subscriber_list_remove(&s_bus.type_subscribers[type], handler);
+        result = pool_remove(type, handler);
         xSemaphoreGive(s_bus.subscribers_mutex);
     } else {
         return ESP_ERR_TIMEOUT;
     }
     
     return result;
-}
-
-esp_err_t event_bus_unsubscribe_all(event_handler_fn handler)
-{
-    if (!s_bus.initialized) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    
-    if (xSemaphoreTake(s_bus.subscribers_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-        // Удаление из всех типов
-        for (int i = 0; i < EVT_TYPE_MAX; i++) {
-            subscriber_list_remove(&s_bus.type_subscribers[i], handler);
-        }
-        // Удаление из wildcard
-        wildcard_list_remove(&s_bus.wildcard_subscribers, handler);
-        xSemaphoreGive(s_bus.subscribers_mutex);
-    } else {
-        return ESP_ERR_TIMEOUT;
-    }
-    
-    return ESP_OK;
 }
 
 esp_err_t event_bus_post(const app_event_t *event)
@@ -513,11 +348,6 @@ esp_err_t event_bus_post(const app_event_t *event)
     }
     
     app_event_t evt_copy = *event;
-    
-    // Автозаполнение timestamp
-    // if (evt_copy.timestamp == 0) {
-    //     evt_copy.timestamp = get_timestamp_ms();
-    // }
     
     // Попытка отправки в очередь
     if (xQueueSend(s_bus.event_queue, &evt_copy, pdMS_TO_TICKS(10)) != pdTRUE) {
@@ -539,12 +369,7 @@ BaseType_t event_bus_post_from_isr(const app_event_t *event,
         return pdFALSE;
     }
     
-    app_event_t evt_copy = *event;
-    // if (evt_copy.timestamp == 0) {
-    //     evt_copy.timestamp = get_timestamp_ms();
-    // }
-    
-    BaseType_t result = xQueueSendFromISR(s_bus.event_queue, &evt_copy, pxHigherPriorityTaskWoken);
+    BaseType_t result = xQueueSendFromISR(s_bus.event_queue, event, pxHigherPriorityTaskWoken);
     
     if (result == pdTRUE) {
         s_bus.events_posted++;
@@ -564,28 +389,9 @@ esp_err_t event_bus_post_sync(const app_event_t *event)
         return ESP_ERR_INVALID_ARG;
     }
     
-    app_event_t evt_copy = *event;
-    // if (evt_copy.timestamp == 0) {
-    //     evt_copy.timestamp = get_timestamp_ms();
-    // }
-    
     if (xSemaphoreTake(s_bus.subscribers_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
         
-        // Логирование
-        // if (s_bus.logging_enabled) {
-        //     ESP_LOGI(TAG, "Event (sync): %s (0x%02X) @ %lu ms",
-        //              event_bus_type_to_str(evt_copy.type),
-        //              evt_copy.type,
-        //              (unsigned long)evt_copy.timestamp);
-        // }
-        
-        // Отправка wildcard подписчикам
-        dispatch_to_wildcard(&s_bus.wildcard_subscribers, &evt_copy);
-        
-        // Отправка подписчикам конкретного типа
-        if (evt_copy.type < EVT_TYPE_MAX) {
-            dispatch_to_subscribers(&s_bus.type_subscribers[evt_copy.type], &evt_copy);
-        }
+        dispatch_event(event);
         
         xSemaphoreGive(s_bus.subscribers_mutex);
         s_bus.events_posted++;
@@ -601,7 +407,7 @@ size_t event_bus_get_subscriber_count(event_type_t type)
     if (!s_bus.initialized || type >= EVT_TYPE_MAX) {
         return 0;
     }
-    return s_bus.type_subscribers[type].count;
+    return pool_count_for_type(type);
 }
 
 void event_bus_get_stats(uint32_t *events_posted, uint32_t *events_dropped,
@@ -623,26 +429,4 @@ void event_bus_reset_stats(void)
     s_bus.events_posted = 0;
     s_bus.events_dropped = 0;
     s_bus.queue_high_watermark = 0;
-}
-
-// void event_bus_set_logging(bool enable)
-// {
-//     s_bus.logging_enabled = enable;
-// }
-
-const char* event_bus_type_to_str(event_type_t type)
-{
-    if (type < sizeof(s_event_type_names) / sizeof(s_event_type_names[0]) 
-        && s_event_type_names[type] != NULL) {
-        return s_event_type_names[type];
-    }
-    return "UNKNOWN";
-}
-
-const char* event_bus_module_to_str(module_id_t module)
-{
-    if (module < MODULE_MAX && s_module_names[module] != NULL) {
-        return s_module_names[module];
-    }
-    return "UNKNOWN";
 }
