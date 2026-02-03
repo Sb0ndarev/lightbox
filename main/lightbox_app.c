@@ -154,8 +154,8 @@ void lightbox_init(void) {
     esp_err_t err = event_bus_init();
     if (err == ESP_OK) {
         // Подписка на все события для отладки
-        esp_err_t sub_err = event_bus_subscribe_all(app_event_handler, NULL);
-        ESP_LOGI(TAG, "Event bus initialized, subscribe_all result: %d", sub_err);
+        esp_err_t sub_err = event_bus_set_wildcard(app_event_handler, NULL);
+        ESP_LOGI(TAG, "Event bus initialized, set_wildcard result: %d", sub_err);
     } else {
         ESP_LOGE(TAG, "Failed to init event bus: %d", err);
     }

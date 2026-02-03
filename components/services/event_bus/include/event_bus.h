@@ -43,23 +43,23 @@ typedef void (*event_handler_fn)(const app_event_t *event, void *ctx);
 
 /**
  * @brief Конфигурация шины событий
+ * @note Все поля зарезервированы для будущего использования
  */
 typedef struct {
-    size_t queue_size;          ///< Размер очереди событий (по умолчанию 16)
-    size_t max_subscribers;     ///< Макс. кол-во подписчиков на один тип (по умолчанию 8)
-    size_t task_stack_size;     ///< Размер стека задачи диспетчера (по умолчанию 4096)
-    UBaseType_t task_priority;  ///< Приоритет задачи диспетчера (по умолчанию 5)
-    //bool enable_logging;        ///< Включить логирование событий
+    size_t reserved1;           ///< Зарезервировано
+    size_t reserved2;           ///< Зарезервировано
+    size_t reserved3;           ///< Зарезервировано
+    UBaseType_t reserved4;      ///< Зарезервировано
 } event_bus_config_t;
 
 /**
  * @brief Конфигурация по умолчанию
  */
 #define EVENT_BUS_CONFIG_DEFAULT() { \
-    .queue_size = 16,                \
-    .max_subscribers = 4,            \
-    .task_stack_size = 4096,         \
-    .task_priority = 5,              \
+    .reserved1 = 0,                  \
+    .reserved2 = 0,                  \
+    .reserved3 = 0,                  \
+    .reserved4 = 0,                  \
 }
 
 /**
@@ -74,12 +74,6 @@ esp_err_t event_bus_init(void);
  * @return ESP_OK при успехе
  */
 esp_err_t event_bus_init_with_config(const event_bus_config_t *config);
-
-/**
- * @brief Деинициализация шины событий
- * @return ESP_OK при успехе
- */
-esp_err_t event_bus_deinit(void);
 
 /**
  * @brief Подписка на определённый тип события
@@ -104,12 +98,13 @@ esp_err_t event_bus_subscribe_multiple(const event_type_t *types, size_t count,
                                        event_handler_fn handler, void *ctx);
 
 /**
- * @brief Подписка на все события (wildcard)
- * @param handler Функция-обработчик
- * @param ctx Пользовательский контекст (может быть NULL)
+ * @brief Установить wildcard подписчика (получает все события)
+ * @param handler Функция-обработчик (NULL для отключения)
+ * @param ctx Пользовательский контекст
  * @return ESP_OK при успехе
+ * @note Только один wildcard подписчик поддерживается
  */
-esp_err_t event_bus_subscribe_all(event_handler_fn handler, void *ctx);
+esp_err_t event_bus_set_wildcard(event_handler_fn handler, void *ctx);
 
 /**
  * @brief Отписка от события
@@ -119,13 +114,6 @@ esp_err_t event_bus_subscribe_all(event_handler_fn handler, void *ctx);
  * @return ESP_ERR_NOT_FOUND если подписка не найдена
  */
 esp_err_t event_bus_unsubscribe(event_type_t type, event_handler_fn handler);
-
-/**
- * @brief Отписка от всех событий для данного обработчика
- * @param handler Функция-обработчик для удаления
- * @return ESP_OK при успехе
- */
-esp_err_t event_bus_unsubscribe_all(event_handler_fn handler);
 
 /**
  * @brief Публикация события (асинхронная, через очередь)
